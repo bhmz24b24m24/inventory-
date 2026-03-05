@@ -5,8 +5,177 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>لوحة إدارة المخزون</title>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@300;400;600;700;900&display=swap" rel="stylesheet">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>body{font-family:'Cairo',Arial,sans-serif}</style>
+<script>
+// ══ مكتبة رسم الرسوم البيانية المدمجة (بديل Chart.js) ══
+const MiniChart = {
+  defaults: { bg:'#111827', textColor:'#94a3b8', gridColor:'rgba(255,255,255,0.05)', fontFamily:'Cairo,Arial,sans-serif' },
+
+  clear(canvas) {
+    const ctx = canvas.getContext('2d');
+    canvas.width = canvas.offsetWidth || 300;
+    canvas.height = canvas.offsetHeight || 200;
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    return ctx;
+  },
+
+  doughnut(canvas, labels, data, colors) {
+    const ctx = this.clear(canvas);
+    const cx = canvas.width/2, cy = canvas.height/2;
+    const r = Math.min(cx,cy)*0.78, ri = r*0.55;
+    const total = data.reduce((a,b)=>a+b,0)||1;
+    let angle = -Math.PI/2;
+    data.forEach((v,i) => {
+      const slice = (v/total)*Math.PI*2;
+      ctx.beginPath(); ctx.moveTo(cx,cy);
+      ctx.arc(cx,cy,r,angle,angle+slice);
+      ctx.closePath(); ctx.fillStyle=colors[i]; ctx.fill();
+      angle += slice;
+    });
+    // hole
+    ctx.beginPath(); ctx.arc(cx,cy,ri,0,Math.PI*2);
+    ctx.fillStyle=this.defaults.bg; ctx.fill();
+    // center total
+    ctx.fillStyle='#e2e8f0'; ctx.font=`bold 18px ${this.defaults.fontFamily}`;
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillText(total, cx, cy);
+    // legend
+    const lx=8, ly=canvas.height-labels.length*18-4;
+    labels.forEach((l,i)=>{
+      ctx.fillStyle=colors[i]; ctx.fillRect(lx,ly+i*18,10,10);
+      ctx.fillStyle=this.defaults.textColor; ctx.font=`11px ${this.defaults.fontFamily}`;
+      ctx.textAlign='right'; ctx.textBaseline='top';
+      ctx.fillText(`${l} (${data[i]})`, canvas.width-6, ly+i*18);
+    });
+  },
+
+  pie(canvas, labels, data, colors) {
+    const ctx = this.clear(canvas);
+    const cx=canvas.width/2, cy=(canvas.height-40)/2+10;
+    const r=Math.min(cx,cy-10)*0.78;
+    const total=data.reduce((a,b)=>a+b,0)||1;
+    let angle=-Math.PI/2;
+    data.forEach((v,i)=>{
+      const slice=(v/total)*Math.PI*2;
+      ctx.beginPath(); ctx.moveTo(cx,cy);
+      ctx.arc(cx,cy,r,angle,angle+slice);
+      ctx.closePath(); ctx.fillStyle=colors[i]; ctx.fill();
+      ctx.strokeStyle='#111827'; ctx.lineWidth=2; ctx.stroke();
+      angle+=slice;
+    });
+    const lx=6, ly=canvas.height-labels.length*16-2;
+    labels.forEach((l,i)=>{
+      ctx.fillStyle=colors[i]; ctx.fillRect(lx,ly+i*17,10,10);
+      ctx.fillStyle=this.defaults.textColor; ctx.font=`11px ${this.defaults.fontFamily}`;
+      ctx.textAlign='right'; ctx.textBaseline='top';
+      ctx.fillText(`${l} (${data[i]})`, canvas.width-6, ly+i*17);
+    });
+  },
+
+  hbar(canvas, labels, data, colors) {
+    const ctx = this.clear(canvas);
+    const W=canvas.width, H=canvas.height;
+    const pad={top:10,bottom:20,left:10,right:40};
+    const maxV=Math.max(...data,1);
+    const bh=Math.max(12,(H-pad.top-pad.bottom)/labels.length-6);
+    labels.forEach((l,i)=>{
+      const y=pad.top+i*(bh+6);
+      const bw=((data[i]/maxV)*(W-pad.left-pad.right-60));
+      // bar
+      ctx.fillStyle=colors[i]||colors[0];
+      ctx.beginPath();
+      const rr=4;
+      ctx.roundRect(pad.left+60,y,Math.max(bw,4),bh,rr);
+      ctx.fill();
+      // label
+      ctx.fillStyle='#94a3b8'; ctx.font=`11px ${this.defaults.fontFamily}`;
+      ctx.textAlign='right'; ctx.textBaseline='middle';
+      const shortL=l.length>8?l.slice(0,8)+'…':l;
+      ctx.fillText(shortL, pad.left+56, y+bh/2);
+      // value
+      ctx.fillStyle='#e2e8f0'; ctx.textAlign='left';
+      ctx.fillText(data[i]+'%', pad.left+60+Math.max(bw,4)+4, y+bh/2);
+    });
+  },
+
+  groupBar(canvas, labels, datasets) {
+    const ctx = this.clear(canvas);
+    const W=canvas.width, H=canvas.height;
+    const pad={top:30,bottom:50,left:10,right:10};
+    const n=labels.length, m=datasets.length;
+    const allVals=datasets.flatMap(d=>d.data);
+    const maxV=Math.max(...allVals,1);
+    const slotW=(W-pad.left-pad.right)/n;
+    const bw=Math.min(slotW/(m+1), 28);
+
+    // grid lines
+    for(let g=0;g<=4;g++){
+      const y=pad.top+(H-pad.top-pad.bottom)*(1-g/4);
+      ctx.strokeStyle=this.defaults.gridColor; ctx.lineWidth=1;
+      ctx.beginPath(); ctx.moveTo(pad.left,y); ctx.lineTo(W-pad.right,y); ctx.stroke();
+      ctx.fillStyle='#64748b'; ctx.font=`9px ${this.defaults.fontFamily}`;
+      ctx.textAlign='right'; ctx.fillText(Math.round(maxV*g/4), pad.left+28, y+3);
+    }
+
+    labels.forEach((l,i)=>{
+      const slotX=pad.left+i*slotW;
+      datasets.forEach((ds,j)=>{
+        const bh=((ds.data[i]||0)/maxV)*(H-pad.top-pad.bottom);
+        const x=slotX+(slotW-m*bw)/2+j*bw;
+        const y=H-pad.bottom-bh;
+        ctx.fillStyle=ds.color;
+        ctx.beginPath(); ctx.roundRect(x,y,bw-2,Math.max(bh,2),3); ctx.fill();
+      });
+      // x label
+      ctx.fillStyle='#94a3b8'; ctx.font=`10px ${this.defaults.fontFamily}`;
+      ctx.textAlign='center';
+      const shortL=l.length>6?l.slice(0,6)+'…':l;
+      ctx.fillText(shortL, pad.left+i*slotW+slotW/2, H-pad.bottom+12);
+    });
+
+    // legend
+    datasets.forEach((ds,j)=>{
+      const lx=pad.left+j*(W/m);
+      ctx.fillStyle=ds.color; ctx.fillRect(lx,8,10,10);
+      ctx.fillStyle='#94a3b8'; ctx.font=`10px ${this.defaults.fontFamily}`;
+      ctx.textAlign='left'; ctx.fillText(ds.label, lx+14, 18);
+    });
+  }
+};
+
+// ══ مكتبة تصدير Excel مدمجة (بديل SheetJS) ══
+const MiniXLSX = {
+  // تصدير CSV (يفتح في Excel)
+  toCSV(rows) {
+    return rows.map(r => r.map(c => {
+      const s = String(c??'');
+      return s.includes(',') || s.includes('"') || s.includes('\n') ? `"${s.replace(/"/g,'""')}"` : s;
+    }).join(',')).join('\r\n');
+  },
+  download(rows, filename) {
+    const bom = '\uFEFF'; // UTF-8 BOM for Arabic in Excel
+    const csv = bom + this.toCSV(rows);
+    const blob = new Blob([csv], {type:'text/csv;charset=utf-8'});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename.replace('.xlsx','.csv');
+    a.click();
+  }
+};
+const XLSX = MiniXLSX; // alias للكود الموجود
+// patch XLSX.utils و XLSX.writeFile
+XLSX.utils = {
+  book_new: () => ({sheets:[]}),
+  aoa_to_sheet: (data) => ({data}),
+  book_append_sheet: (wb, ws, name) => wb.sheets.push({name, ws}),
+};
+XLSX.writeFile = (wb, filename) => {
+  // Export first sheet as CSV
+  if(wb.sheets.length>0) {
+    MiniXLSX.download(wb.sheets[0].ws.data, filename);
+  }
+};
+</script>
 <style>
   :root {
     --bg: #0a0e1a;
@@ -1895,217 +2064,113 @@ ALTER TABLE inventory ENABLE ROW LEVEL SECURITY;</div>
   // ── EXCEL EXPORT ──
   function exportToExcel() {
     if (inventory.length === 0) { showToast('لا توجد بيانات للتصدير', 'error'); return; }
-
-    const wsData = [
+    const rows = [
       ['رقم الصنف','رقم نابكو','اسم الصنف','الكمية المتاحة','الكمية المضافة','الكمية المسحوبة','الكمية المتبقية','تاريخ الانتهاء','الجهاز']
     ];
-    inventory.forEach(item => {
-      wsData.push([
-        item.itemNumber, item.napcoNumber, item.itemName,
-        item.availableQty, item.addedQty, item.withdrawnQty,
-        getRemaining(item),
-        item.expiryDate || '',
-        item.device || ''
-      ]);
-    });
-
-    const wb = XLSX.utils.book_new();
-    const ws = XLSX.utils.aoa_to_sheet(wsData);
-
-    // Column widths
-    ws['!cols'] = [10,12,22,14,14,14,14,16,18].map(w => ({wch:w}));
-
-    // Style header row
-    const headerRange = XLSX.utils.decode_range(ws['!ref']);
-    for (let c = headerRange.s.c; c <= headerRange.e.c; c++) {
-      const cell = XLSX.utils.encode_cell({r:0, c});
-      if (!ws[cell]) continue;
-      ws[cell].s = {
-        font: { bold: true, color: { rgb: 'FFFFFF' } },
-        fill: { fgColor: { rgb: '1e3a5f' } },
-        alignment: { horizontal: 'center' }
-      };
-    }
-
-    XLSX.utils.book_append_sheet(wb, ws, 'المخزون');
-    XLSX.writeFile(wb, 'inventory_data.xlsx');
-    showToast('✅ تم تنزيل ملف Excel بنجاح', 'success');
+    inventory.forEach(item => rows.push([
+      item.itemNumber, item.napcoNumber, item.itemName,
+      item.availableQty, item.addedQty, item.withdrawnQty,
+      getRemaining(item), item.expiryDate||'', item.device||''
+    ]));
+    MiniXLSX.download(rows, 'inventory_data.csv');
+    showToast('✅ تم تنزيل ملف Excel (CSV) بنجاح', 'success');
   }
 
   function exportAnalyticsExcel() {
     if (inventory.length === 0) { showToast('لا توجد بيانات للتحليل', 'error'); return; }
-
-    const wb = XLSX.utils.book_new();
-
-    // Sheet 1: Raw data
-    const rawData = [['رقم الصنف','رقم نابكو','اسم الصنف','المتاحة','المضافة','المسحوبة','المتبقية','تاريخ الانتهاء','الجهاز']];
-    inventory.forEach(i => rawData.push([i.itemNumber,i.napcoNumber,i.itemName,i.availableQty,i.addedQty,i.withdrawnQty,getRemaining(i),i.expiryDate||'',i.device||'']));
-    const ws1 = XLSX.utils.aoa_to_sheet(rawData);
-    ws1['!cols'] = [10,12,22,12,12,12,12,16,18].map(w=>({wch:w}));
-    XLSX.utils.book_append_sheet(wb, ws1, 'بيانات المخزون');
-
-    // Sheet 2: Summary analytics
     const totalAdded     = inventory.reduce((s,i)=>s+(i.addedQty||0),0);
     const totalWithdrawn = inventory.reduce((s,i)=>s+(i.withdrawnQty||0),0);
     const totalAvail     = inventory.reduce((s,i)=>s+(i.availableQty||0),0);
     const totalRemaining = inventory.reduce((s,i)=>s+getRemaining(i),0);
     const today = new Date();
     const expired  = inventory.filter(i=>i.expiryDate&&(new Date(i.expiryDate)-today)<0).length;
-    const expSoon  = inventory.filter(i=>{if(!i.expiryDate)return false;const d=(new Date(i.expiryDate)-today)/(86400000);return d>=0&&d<=30;}).length;
+    const expSoon  = inventory.filter(i=>{if(!i.expiryDate)return false;const d=(new Date(i.expiryDate)-today)/86400000;return d>=0&&d<=30;}).length;
     const zeroStock= inventory.filter(i=>getRemaining(i)<=0).length;
     const lowStock = inventory.filter(i=>getRemaining(i)>0&&getRemaining(i)<20).length;
-    const highItem = inventory.reduce((a,b)=>getRemaining(a)>getRemaining(b)?a:b, inventory[0]);
+    const highItem = inventory.reduce((a,b)=>getRemaining(a)>=getRemaining(b)?a:b, inventory[0]);
     const consumRate= totalAdded>0?Math.round((totalWithdrawn/totalAdded)*100):0;
 
-    const summary = [
-      ['مؤشر','القيمة'],
+    const rows = [
+      ['اسم الصنف','رقم الصنف','رقم نابكو','المتاحة','المضافة','المسحوبة','المتبقية','معدل الاستهلاك%','الحالة','تاريخ الانتهاء','الجهاز'],
+      ...inventory.map(i=>{
+        const rem=getRemaining(i);
+        const rate=i.addedQty>0?Math.round((i.withdrawnQty/i.addedQty)*100):0;
+        const status=rem<=0?'نفد':rem<20?'منخفض':'جيد';
+        return [i.itemName,i.itemNumber,i.napcoNumber,i.availableQty,i.addedQty,i.withdrawnQty,rem,rate+'%',status,i.expiryDate||'',i.device||''];
+      }),
+      [],
+      ['=== ملخص التحليل ==='],
       ['إجمالي الأصناف', inventory.length],
-      ['إجمالي الكمية المتاحة', totalAvail],
-      ['إجمالي الكمية المضافة', totalAdded],
-      ['إجمالي الكمية المسحوبة', totalWithdrawn],
-      ['إجمالي الكمية المتبقية', totalRemaining],
-      ['معدل الاستهلاك %', consumRate + '%'],
-      ['أصناف منتهية الصلاحية', expired],
-      ['أصناف تنتهي قريباً (30 يوم)', expSoon],
-      ['أصناف نفدت (صفر)', zeroStock],
-      ['أصناف مخزونها منخفض (<20)', lowStock],
-      ['أعلى صنف متبقياً', highItem ? highItem.itemName : '—'],
+      ['إجمالي المتاحة', totalAvail],
+      ['إجمالي المضافة', totalAdded],
+      ['إجمالي المسحوبة', totalWithdrawn],
+      ['إجمالي المتبقية', totalRemaining],
+      ['معدل الاستهلاك %', consumRate+'%'],
+      ['منتهية الصلاحية', expired],
+      ['تنتهي خلال 30 يوم', expSoon],
+      ['نفدت (صفر)', zeroStock],
+      ['منخفض (<20)', lowStock],
+      ['أعلى مخزوناً', highItem?highItem.itemName:'—'],
     ];
-    const ws2 = XLSX.utils.aoa_to_sheet(summary);
-    ws2['!cols'] = [{wch:30},{wch:20}];
-    XLSX.utils.book_append_sheet(wb, ws2, 'ملخص التحليل');
-
-    // Sheet 3: Per-item analysis
-    const perItem = [['الصنف','المتاحة','المضافة','المسحوبة','المتبقية','معدل الاستهلاك%','الحالة']];
-    inventory.forEach(i=>{
-      const rem=getRemaining(i);
-      const rate=i.addedQty>0?Math.round((i.withdrawnQty/i.addedQty)*100):0;
-      const status=rem<=0?'نفد':rem<20?'منخفض':'جيد';
-      perItem.push([i.itemName,i.availableQty,i.addedQty,i.withdrawnQty,rem,rate+'%',status]);
-    });
-    const ws3 = XLSX.utils.aoa_to_sheet(perItem);
-    ws3['!cols'] = [22,12,12,12,12,16,12].map(w=>({wch:w}));
-    XLSX.utils.book_append_sheet(wb, ws3, 'تحليل الأصناف');
-
-    XLSX.writeFile(wb, 'inventory_analytics_report.xlsx');
+    MiniXLSX.download(rows, 'inventory_analytics_report.csv');
     showToast('✅ تم تنزيل تقرير التحليل بنجاح', 'success');
   }
 
-  // ── CHARTS ──
-  let chartInstances = {};
-
-  function destroyChart(id) {
-    if (chartInstances[id]) { chartInstances[id].destroy(); delete chartInstances[id]; }
-  }
-
+  // ── CHARTS (MiniChart - no external libs) ──
   function renderCharts() {
     if (inventory.length === 0) return;
 
-    const names    = inventory.map(i => i.itemName.length > 10 ? i.itemName.slice(0,10)+'…' : i.itemName);
-    const added    = inventory.map(i => i.addedQty || 0);
-    const withdrawn= inventory.map(i => i.withdrawnQty || 0);
-    const remaining= inventory.map(i => getRemaining(i));
+    const names     = inventory.map(i => i.itemName.length > 8 ? i.itemName.slice(0,8)+'…' : i.itemName);
+    const added     = inventory.map(i => i.addedQty || 0);
+    const withdrawn = inventory.map(i => i.withdrawnQty || 0);
+    const remaining = inventory.map(i => getRemaining(i));
 
     const C = {
-      blue:   'rgba(0,212,255,0.85)',
-      green:  'rgba(16,185,129,0.85)',
-      red:    'rgba(239,68,68,0.85)',
-      yellow: 'rgba(245,158,11,0.85)',
-      purple: 'rgba(124,58,237,0.85)',
-      gridColor: 'rgba(255,255,255,0.05)',
-      textColor: '#94a3b8',
+      blue:   'rgba(0,212,255,0.9)',
+      green:  'rgba(16,185,129,0.9)',
+      red:    'rgba(239,68,68,0.9)',
+      yellow: 'rgba(245,158,11,0.9)',
     };
 
-    const baseFont = { family: 'Cairo', size: 11 };
-    const baseGrid = { color: C.gridColor };
-    const baseTick = { color: C.textColor, font: baseFont };
-
-    // Chart 1 — Doughnut: total added vs withdrawn vs remaining
-    destroyChart('chartQty');
-    chartInstances['chartQty'] = new Chart(document.getElementById('chartQty'), {
-      type: 'doughnut',
-      data: {
-        labels: ['المضاف','المسحوب','المتبقي'],
-        datasets: [{
-          data: [
-            inventory.reduce((s,i)=>s+(i.addedQty||0),0),
-            inventory.reduce((s,i)=>s+(i.withdrawnQty||0),0),
-            inventory.reduce((s,i)=>s+getRemaining(i),0)
-          ],
-          backgroundColor: [C.green, C.red, C.blue],
-          borderWidth: 2,
-          borderColor: '#111827'
-        }]
-      },
-      options: {
-        responsive: true, maintainAspectRatio: false,
-        plugins: {
-          legend: { position:'bottom', labels:{ color:C.textColor, font:baseFont, padding:12 } }
-        },
-        cutout: '65%'
-      }
-    });
+    // Chart 1 — Doughnut: totals
+    MiniChart.doughnut(
+      document.getElementById('chartQty'),
+      ['المضاف','المسحوب','المتبقي'],
+      [
+        inventory.reduce((s,i)=>s+(i.addedQty||0),0),
+        inventory.reduce((s,i)=>s+(i.withdrawnQty||0),0),
+        inventory.reduce((s,i)=>s+getRemaining(i),0)
+      ],
+      [C.green, C.red, C.blue]
+    );
 
     // Chart 2 — Pie: stock status
     const good = inventory.filter(i=>getRemaining(i)>=20).length;
     const low  = inventory.filter(i=>getRemaining(i)>0&&getRemaining(i)<20).length;
     const zero = inventory.filter(i=>getRemaining(i)<=0).length;
-    destroyChart('chartStatus');
-    chartInstances['chartStatus'] = new Chart(document.getElementById('chartStatus'), {
-      type: 'pie',
-      data: {
-        labels: ['مخزون جيد','مخزون منخفض','نفد المخزون'],
-        datasets: [{ data:[good,low,zero], backgroundColor:[C.green,C.yellow,C.red], borderColor:'#111827', borderWidth:2 }]
-      },
-      options: {
-        responsive:true, maintainAspectRatio:false,
-        plugins: { legend:{ position:'bottom', labels:{ color:C.textColor, font:baseFont, padding:10 } } }
-      }
-    });
+    MiniChart.pie(
+      document.getElementById('chartStatus'),
+      ['مخزون جيد','منخفض','نفد'],
+      [good, low, zero],
+      [C.green, C.yellow, C.red]
+    );
 
-    // Chart 3 — Horizontal bar: consumption rate per item
-    const rates = inventory.map(i => i.addedQty > 0 ? Math.round((i.withdrawnQty / i.addedQty)*100) : 0);
-    const rateColors = rates.map(r => r >= 80 ? C.red : r >= 50 ? C.yellow : C.green);
-    destroyChart('chartConsumption');
-    chartInstances['chartConsumption'] = new Chart(document.getElementById('chartConsumption'), {
-      type: 'bar',
-      data: {
-        labels: names,
-        datasets: [{ label:'معدل الاستهلاك %', data:rates, backgroundColor:rateColors, borderRadius:6 }]
-      },
-      options: {
-        indexAxis:'y', responsive:true, maintainAspectRatio:false,
-        plugins:{ legend:{display:false} },
-        scales:{
-          x:{ grid:baseGrid, ticks:{...baseTick, callback:v=>v+'%'}, max:100 },
-          y:{ grid:baseGrid, ticks:baseTick }
-        }
-      }
-    });
+    // Chart 3 — Horizontal bar: consumption rate
+    const rates      = inventory.map(i => i.addedQty > 0 ? Math.round((i.withdrawnQty/i.addedQty)*100) : 0);
+    const rateColors = rates.map(r => r>=80 ? C.red : r>=50 ? C.yellow : C.green);
+    MiniChart.hbar(document.getElementById('chartConsumption'), names, rates, rateColors);
 
-    // Chart 4 — Grouped bar: added / withdrawn / remaining per item
-    destroyChart('chartBar');
-    chartInstances['chartBar'] = new Chart(document.getElementById('chartBar'), {
-      type: 'bar',
-      data: {
-        labels: names,
-        datasets: [
-          { label:'المضاف',   data:added,     backgroundColor:C.green,  borderRadius:4 },
-          { label:'المسحوب',  data:withdrawn, backgroundColor:C.red,    borderRadius:4 },
-          { label:'المتبقي',  data:remaining, backgroundColor:C.blue,   borderRadius:4 },
-        ]
-      },
-      options: {
-        responsive:true, maintainAspectRatio:false,
-        plugins:{ legend:{ labels:{ color:C.textColor, font:baseFont } } },
-        scales:{
-          x:{ grid:baseGrid, ticks:baseTick },
-          y:{ grid:baseGrid, ticks:baseTick }
-        }
-      }
-    });
+    // Chart 4 — Grouped bar
+    MiniChart.groupBar(
+      document.getElementById('chartBar'),
+      names,
+      [
+        { label:'المضاف',  data:added,     color:C.green  },
+        { label:'المسحوب', data:withdrawn, color:C.red    },
+        { label:'المتبقي', data:remaining, color:C.blue   },
+      ]
+    );
 
-    // Insights panel
     renderInsights();
     document.getElementById('exportCount').textContent = inventory.length + ' صنف جاهز للتصدير';
   }
@@ -2162,6 +2227,9 @@ ALTER TABLE inventory ENABLE ROW LEVEL SECURITY;</div>
   const _origCheckPin = window.checkPin;
   // Patch checkPin to also render charts after unlock
   document.addEventListener('dashboardReady', () => { renderCharts(); checkExpiryAlerts(); initCloudData(); });
+
+  // Redraw charts on resize
+  window.addEventListener('resize', () => { if(inventory.length>0) renderCharts(); });
 </script>
 </body>
 </html>
